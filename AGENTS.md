@@ -1,10 +1,10 @@
 ## Roles
 
-Codex implements: it writes code and tests, and opens PRs. Claude plans and reviews: it writes specs and tickets on GitHub Issues and reviews branches and PRs. Claude's instructions are in `CLAUDE.md`. The module map is in `docs/architecture.md`.
+Codex implements by writing code and tests. Claude writes specs and tickets on GitHub Issues and reviews branches and PRs. Claude's instructions are in `CLAUDE.md`. The module map is in `docs/architecture.md`.
 
-Feature and improvement specs live in `docs/spec/` and follow the template in `docs/spec/README.md`. Each spec is mirrored as a GitHub issue. Implement against the issue and the spec together, following "Picking up a `ready-for-agent` issue" in that README: branch, commit, push, and open a PR with `Closes #<n>`. Never merge a PR or enable auto-merge without the user's explicit consent; Claude reviews every PR first.
+Feature and improvement specs live in `docs/spec/` and are mirrored as GitHub issues. Only the maintainer adds `turn:codex` to an issue to start implementation. Implement against the issue and spec together. Follow [Handing an issue to Codex](docs/spec/README.md#handing-an-issue-to-codex) for manual and dispatched delivery. Claude reviews every PR before the maintainer merges it.
 
-Before opening a PR, run the same checks as CI's `validate` job: `dart format --output=none --set-exit-if-changed .`, `flutter analyze`, and `flutter test`. Reference the originating issue in the PR body so review can check the change against it.
+Before handing off for review, run the same Flutter checks as CI's `validate` job (`dart format --output=none --set-exit-if-changed .`, `flutter analyze`, and `flutter test`) and report the results.
 
 ## Agent skills
 
@@ -14,7 +14,7 @@ Issues and specs live in GitHub Issues. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
-Use the five default triage labels. See `docs/agents/triage-labels.md`.
+See `docs/agents/triage-labels.md` for triage, turn, and tier labels.
 
 ### Domain docs
 
