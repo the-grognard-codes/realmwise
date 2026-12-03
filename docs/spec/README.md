@@ -26,7 +26,7 @@ Issue #143 serves as the spec for the update to the spec template and handoff do
 1. Claude marks a fully specified issue `ready-for-agent` and proposes a tier. Record open dependencies with `Blocked by:` at the top of the issue and use `Part of #<map>` for tickets in a wayfinder map.
 2. The maintainer checks that the blockers are closed, confirms the tier, and adds `turn:codex` to start implementation.
 3. Codex reads the trusted issue body and any local spec. If they disagree, follow the issue and report the difference for the PR. Implement the work, run the worker checks, and report which checks ran and why any were unavailable.
-4. In a dispatched run, the dispatcher runs Codex, prepares the branch, commits, pushes, and opens the PR with `Closes #<n>`. In a manual session, Codex follows the same labels, creates a branch from `main`, commits and pushes, and opens the PR with `Closes #<n>` and the check results.
+4. The dispatch contract's delivery rule applies to dispatched runs. In those runs, the dispatcher runs Codex, prepares the branch, commits, pushes, and opens the PR with `Closes #<n>`. In a manual session, Codex follows the same labels, creates a branch from `main`, commits and pushes, and opens the PR with `Closes #<n>` and the check results.
 
 Follow the [shared handoff rules](https://github.com/the-grognard-codes/the-grognards-agent-configs/blob/main/agent-dispatch/README.md#handoff-rules) for review and subsequent turns.
 
