@@ -23,4 +23,4 @@ A wayfinder map is one issue labeled `wayfinder:map`; its tickets are child issu
 
 Record blocking relationships with GitHub issue dependencies. If unavailable, put `Blocked by: #<number>` at the top of the child. The next ticket is the first open, unassigned child in map order with no open blockers.
 
-Claim a ticket with `gh issue edit <number> --add-assignee @me`. On resolution, comment with the answer, close the ticket, and add a short pointer and link to the map's Decisions-so-far section.
+In a manual session, claim a wayfinder ticket with `gh issue edit <number> --add-assignee @me`. When resolving it manually, comment with the answer, close the ticket, and add a short pointer and link to the map's Decisions-so-far section.
