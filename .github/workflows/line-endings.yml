@@ -1,0 +1,21 @@
+name: Line endings
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  line-endings:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check tracked files against .gitattributes
+        run: |
+          git add --renormalize .
+          git diff --cached --exit-code --stat

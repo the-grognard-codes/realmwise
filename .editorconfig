@@ -1,0 +1,10 @@
+root = true
+
+[*]
+end_of_line = lf
+
+[*.[bB][aA][tT]]
+end_of_line = crlf
+
+[*.[cC][mM][dD]]
+end_of_line = crlf
