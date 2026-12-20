@@ -1,0 +1,6 @@
+# Normalize text in Git and use LF on every platform.
+* text=auto eol=lf
+
+# Windows batch scripts use CRLF in the working tree.
+*.[bB][aA][tT] text eol=crlf
+*.[cC][mM][dD] text eol=crlf
