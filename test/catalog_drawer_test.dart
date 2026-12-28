@@ -1,15 +1,20 @@
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:realmwise/app.dart';
+import 'package:realmwise/catalog/catalog_hierarchy.dart';
+import 'package:realmwise/screens/settings_screen.dart';
 import 'package:realmwise/models/catalog_models.dart';
 import 'package:realmwise/screens/catalog_screen.dart';
 import 'package:realmwise/services/app_controller.dart';
 import 'package:realmwise/services/secure_storage_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import 'fake_image_picker.dart';
 
 class _FakePathProvider extends PathProviderPlatform {
   _FakePathProvider(this.path);
@@ -128,6 +133,110 @@ void main() {
     of: find.byTooltip(tooltip),
     matching: find.byType(IconButton),
   );
+
+  testWidgets('Settings saves every icon category for the catalog selector', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1000, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final previous = FilePickerPlatform.instance;
+    addTearDown(() => FilePickerPlatform.instance = previous);
+    final source = File('assets/branding/publication/realmwise-app-icon-64.png')
+        .absolute
+        .path;
+    FilePickerPlatform.instance = FakeImagePicker(() => false)
+      ..selectedPath = source;
+    await tester.runAsync(
+      () => controller.database.saveRecord(
+        const CatalogRecord(
+          work: BookWork(
+            title: 'Guide',
+            gameSystem: 'System A',
+            gameSetting: 'Setting A',
+            bookType: 'Type A',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: SettingsScreen(controller: controller)),
+      ),
+    );
+
+    Future<void> waitFor(Finder finder) async {
+      for (var i = 0; i < 100; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        if (finder.evaluate().isNotEmpty) return;
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+      }
+      fail('Timed out waiting for $finder');
+    }
+
+    final dropdowns = find.byType(DropdownButton<String>);
+    await waitFor(dropdowns);
+    final items = tester.widget<DropdownButton<String>>(dropdowns.first).items!;
+    final tiers = CatalogHierarchyTier.values.where(
+      (tier) => tier != CatalogHierarchyTier.work,
+    );
+    expect(
+      items.map((item) => item.value),
+      tiers.map((tier) => tier.storedIconKey),
+    );
+    const labels = ['Game system', 'Game setting', 'Book type'];
+    expect(items.map((item) => (item.child as Text).data), labels);
+    const sections = ['System A', 'Setting A', 'Type A'];
+    final paths = <String>[];
+    for (final (i, section) in sections.indexed) {
+      if (i > 0) {
+        await tester.tap(dropdowns.first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(labels[i]).last);
+        await tester.pumpAndSettle();
+      }
+      await waitFor(find.text(section, skipOffstage: false));
+      await tester.tap(dropdowns.last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(section).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Choose icon'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save icon'));
+      // Saving reloads the preview from the managed copy in the catalog.
+      await waitFor(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Image &&
+              widget.image is FileImage &&
+              (widget.image as FileImage).file.path != source,
+        ),
+      );
+      final mapping = await tester.runAsync(
+        () => controller.database.getCatalogIcon(items[i].value!, section),
+      );
+      expect(mapping, isNotNull, reason: section);
+      paths.add(mapping!.localPath);
+      await tester.pumpAndSettle();
+    }
+
+    tester.view.physicalSize = const Size(400, 800);
+    await pumpCatalog(tester);
+    await tester.tap(find.byTooltip('Open library'));
+    await pumpInteraction(tester);
+    for (final (i, section) in sections.indexed) {
+      final tile = find.widgetWithText(ListTile, section);
+      final image = tester.widget<Image>(
+        find.descendant(of: tile, matching: find.byType(Image)),
+      );
+      expect((image.image as FileImage).file.path, paths[i]);
+      await tester.tap(tile);
+      await pumpInteraction(tester);
+    }
+  });
 
   testWidgets('opens the phone drawer and closes from its scrim', (
     tester,

@@ -8,6 +8,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'package:realmwise/services/secure_storage_service.dart';
 
+import 'package:realmwise/catalog/catalog_hierarchy.dart';
 import 'package:realmwise/data/database_service.dart';
 import 'package:realmwise/models/catalog_models.dart';
 import 'package:realmwise/screens/catalog_screen.dart';

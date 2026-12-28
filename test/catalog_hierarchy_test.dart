@@ -216,7 +216,26 @@ void main() {
     test('flatten is the depth-first walk, retaining records: $order', () {
       final tree = buildCatalogHierarchy(records, order: order);
       final walked = _walk(tree).toList();
-      expect(flattenCatalogHierarchy(records, order: order), walked);
+      final flattened = flattenCatalogHierarchy(records, order: order);
+      expect(flattened, walked);
+      expect(tree.last.label, 'Unclassified system');
+      expect(tree.last.children.single.record, same(flattened.last));
+      expect(flattened.map((record) => record.work.title), switch (order) {
+        CatalogHierarchyOrder.gameSystemSettingBookType => [
+          'Z work',
+          'untyped',
+          'A work',
+          'no setting',
+          'fallback',
+        ],
+        CatalogHierarchyOrder.gameSystemBookTypeSetting => [
+          'A work',
+          'Z work',
+          'untyped',
+          'no setting',
+          'fallback',
+        ],
+      });
       expect(walked, unorderedEquals(records));
       expect(records.first.work.title, 'untyped');
     });

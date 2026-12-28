@@ -33,9 +33,6 @@ import 'diagnostic_logging.dart';
 import 'diagnostic_bundle_service.dart';
 import '../theme/app_theme.dart';
 
-// Keep the existing settings/controller API while the catalog owns the model.
-export '../catalog/catalog_hierarchy.dart' show CatalogHierarchyOrder;
-
 /// Returns a bounded, display-safe default name derived from a device host
 /// name. The internal device ID remains a random stable identity for leases.
 String? defaultDeviceNameForHostname(String hostname) {
