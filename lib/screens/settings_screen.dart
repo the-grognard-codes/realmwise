@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../catalog/catalog_hierarchy.dart';
 import '../services/app_controller.dart';
 import '../services/catalog_bundle_service.dart';
 import '../services/catalog_recovery.dart';
@@ -49,7 +50,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _loading = true;
   bool _busy = false;
   List<RestorePoint> _backups = const [];
-  String _iconTier = 'gameSystem';
+  var _iconTier = CatalogHierarchyTier.gameSystem;
+  String get _iconKey => _iconTier.storedIconKey!;
   String? _iconSection;
   String? _iconPreviewPath;
   String? _iconSourcePath;
@@ -331,7 +333,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (source == null) return;
     await _run(
       () => widget.controller.saveCatalogIcon(
-        tier: _iconTier,
+        tier: _iconKey,
         sectionName: section,
         sourcePath: source,
         alignmentX: _iconX,
@@ -359,7 +361,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _selectIconSection(String? value) async {
-    final tier = _iconTier;
+    final tier = _iconKey;
     setState(() {
       _iconSection = value;
       _iconPreviewPath = null;
@@ -373,7 +375,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       tier,
       value,
     );
-    if (mounted && _iconTier == tier && _iconSection == value)
+    if (mounted && _iconKey == tier && _iconSection == value)
       setState(() {
         _iconPreviewPath = mapping?.localPath;
         _iconX = mapping?.alignmentX ?? 0;
@@ -386,7 +388,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final section = _iconSection;
     if (section == null) return;
     await _run(
-      () => widget.controller.removeCatalogIcon(_iconTier, section),
+      () => widget.controller.removeCatalogIcon(_iconKey, section),
       success: 'Catalog icon removed.',
     );
     if (mounted && _iconSection == section)
@@ -794,32 +796,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return _Section(
       title: 'Custom Catalog Icons',
       child: FutureBuilder<List<String>>(
-        future: widget.controller.database.listCatalogTierSections(_iconTier),
+        future: widget.controller.database.listCatalogTierSections(_iconKey),
         builder: (context, snap) => LayoutBuilder(
           builder: (context, constraints) {
             final controls = Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 DropdownButtonFormField<String>(
-                  initialValue: _iconTier,
+                  initialValue: _iconKey,
                   decoration: const InputDecoration(labelText: 'Icon category'),
                   isExpanded: true,
-                  items: const [
-                    DropdownMenuItem(
-                      value: 'gameSystem',
-                      child: Text('Game system'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'gameSetting',
-                      child: Text('Game setting'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'bookType',
-                      child: Text('Book type'),
-                    ),
+                  items: [
+                    for (final tier in CatalogHierarchyTier.values)
+                      if (tier.storedIconKey case final key?)
+                        DropdownMenuItem(
+                          value: key,
+                          child: Text(switch (tier) {
+                            CatalogHierarchyTier.gameSystem => 'Game system',
+                            CatalogHierarchyTier.gameSetting => 'Game setting',
+                            CatalogHierarchyTier.bookType => 'Book type',
+                            CatalogHierarchyTier.work => 'Work',
+                          }),
+                        ),
                   ],
                   onChanged: (value) => setState(() {
-                    _iconTier = value!;
+                    _iconTier = CatalogHierarchyTier.values.singleWhere(
+                      (tier) => tier.storedIconKey == value!,
+                    );
                     _iconSection = null;
                     _iconPreviewPath = null;
                     _iconSourcePath = null;
@@ -908,7 +911,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 else
                   ClipRRect(
                     borderRadius: BorderRadius.circular(
-                      _iconTier == 'bookType' ? 48 : 14,
+                      _iconTier == CatalogHierarchyTier.bookType ? 48 : 14,
                     ),
                     child: SizedBox(
                       width: 96,

@@ -11,51 +11,7 @@ import 'package:realmwise/screens/book_editor_screen.dart';
 import 'package:realmwise/services/app_controller.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-class _CancelledImagePicker extends FilePickerPlatform {
-  _CancelledImagePicker(this.dialogVisible);
-  final bool Function() dialogVisible;
-  String? selectedPath;
-  int calls = 0;
-  bool? dialogVisibleAtInvocation;
-  @override
-  Future<List<PlatformFile>> pickFiles({
-    String? dialogTitle,
-    String? initialDirectory,
-    FileType type = FileType.any,
-    List<String>? allowedExtensions,
-    Function(FilePickerStatus)? onFileLoading,
-    int compressionQuality = 0,
-    AndroidOptions androidOptions = const AndroidOptions(),
-    DarwinOptions darwinOptions = const DarwinOptions(),
-    WindowsOptions windowsOptions = const WindowsOptions(),
-    LinuxOptions linuxOptions = const LinuxOptions(),
-    WebOptions webOptions = const WebOptions(),
-  }) async {
-    calls++;
-    dialogVisibleAtInvocation = dialogVisible();
-    return selectedPath == null ? [] : [_PickedImage(selectedPath!)];
-  }
-}
-
-final class _PickedImage extends PlatformFile {
-  _PickedImage(this.filePath);
-  final String filePath;
-  @override
-  String get name => 'selected.png';
-  @override
-  Uri get uri => Uri.file(filePath);
-  @override
-  Never get xFile => throw UnimplementedError();
-  @override
-  int? lengthSync() => File(filePath).lengthSync();
-  @override
-  Future<int?> length() => File(filePath).length();
-  @override
-  Future<Uint8List> readAsBytes() => File(filePath).readAsBytes();
-  @override
-  Stream<Uint8List> readAsByteStream() =>
-      File(filePath).openRead().map(Uint8List.fromList);
-}
+import 'fake_image_picker.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -74,7 +30,7 @@ void main() {
     ) async {
       final controller = AppController();
       final previousPicker = FilePickerPlatform.instance;
-      final picker = _CancelledImagePicker(
+      final picker = FakeImagePicker(
         () => find.byType(AlertDialog).evaluate().isNotEmpty,
       );
       FilePickerPlatform.instance = picker;
@@ -124,7 +80,7 @@ void main() {
       late Directory folder;
       late CatalogRecord original;
       final previousPicker = FilePickerPlatform.instance;
-      final picker = _CancelledImagePicker(() => false);
+      final picker = FakeImagePicker(() => false);
       FilePickerPlatform.instance = picker;
       try {
         await tester.runAsync(() async {

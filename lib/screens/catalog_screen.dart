@@ -551,16 +551,19 @@ class _CatalogSelector extends StatelessWidget {
   final ValueChanged<CatalogRecord> onOpen;
   final List<CatalogIconMapping> icons;
 
-  Widget _leading(
-    BuildContext context,
-    String tier,
-    String name,
-    IconData fallback,
-  ) {
+  Widget? _leading(CatalogHierarchyNode node) {
+    final key = node.tier.storedIconKey;
+    if (key == null) return null;
     final m = icons
-        .where((x) => x.tier == tier && x.sectionName == name)
+        .where((x) => x.tier == key && x.sectionName == node.label)
         .firstOrNull;
-    if (m == null || !File(m.localPath).existsSync()) return Icon(fallback);
+    if (m == null || !File(m.localPath).existsSync())
+      return Icon(switch (node.tier) {
+        CatalogHierarchyTier.gameSystem => Icons.account_tree_outlined,
+        CatalogHierarchyTier.gameSetting => Icons.landscape_outlined,
+        CatalogHierarchyTier.bookType ||
+        CatalogHierarchyTier.work => Icons.book_outlined,
+      });
     // Category images are easier to recognize when their corners remain
     // visible. Keep book-type icons circular while using a small rounded
     // square for game systems and settings.
@@ -580,7 +583,7 @@ class _CatalogSelector extends StatelessWidget {
         ),
       ),
     );
-    return tier == 'bookType'
+    return node.tier == CatalogHierarchyTier.bookType
         ? ClipOval(child: frame)
         : ClipRRect(borderRadius: BorderRadius.circular(6), child: frame);
   }
@@ -618,21 +621,13 @@ class _CatalogSelector extends StatelessWidget {
       };
       return _recordTiles(record, left: left);
     }
-    final icon = switch (node.tier) {
-      CatalogHierarchyTier.gameSystem => Icons.account_tree_outlined,
-      CatalogHierarchyTier.gameSetting => Icons.landscape_outlined,
-      CatalogHierarchyTier.bookType => Icons.book_outlined,
-      CatalogHierarchyTier.work => null,
-    };
     return [
       ExpansionTile(
         initiallyExpanded: false,
         tilePadding: depth == 0
             ? null
             : EdgeInsets.only(left: depth == 1 ? 28 : 48, right: 8),
-        leading: icon == null
-            ? null
-            : _leading(context, node.tier.storedIconKey!, node.label, icon),
+        leading: _leading(node),
         title: Text(node.label),
         children: node.children
             .expand(
