@@ -128,37 +128,14 @@ class CatalogService {
     }
     return changed;
   }
+}
 
-  Future<void> delete(CatalogRecord record) async {
-    try {
-      await database.withCatalogFiles(() async {
-        if (record.work.id == null) return;
-        final stored = await database.getRecord(record.work.id!);
-        await database.deleteRecord(record.work.id!);
-        for (final image in stored.images) {
-          if (images.isManagedImage(image.localPath) &&
-              !await database.referencesImage(image.localPath)) {
-            await images.deleteImage(image);
-          }
-        }
-      });
-    } on Object catch (error) {
-      DiagnosticDiagnostics.emit(
-        DiagnosticSeverity.error,
-        'catalog.delete.error',
-        {
-          'operation': 'delete',
-          'outcome': 'failed',
-          'errorClass': error.runtimeType.toString(),
-        },
-      );
-      rethrow;
-    }
-  }
+class CatalogEditEndedError extends StateError {
+  CatalogEditEndedError([super.message = 'This edit session has ended.']);
 }
 
 /// An edit's original catalog was closed or replaced.
-class CatalogChangedError extends StateError {
+class CatalogChangedError extends CatalogEditEndedError {
   CatalogChangedError()
     : super('The catalog changed; reopen the record before saving.');
 }
@@ -173,7 +150,7 @@ class CatalogEditPausedException implements Exception {
   String toString() => message;
 }
 
-/// Visit-scoped draft. Only save publishes files or changes stored rows.
+/// Visit-scoped draft. Save publishes the draft. Delete removes the stored work.
 class CatalogEditSession {
   CatalogEditSession._(this.catalog, CatalogRecord record)
     : _record = record.copyWith(
@@ -193,8 +170,13 @@ class CatalogEditSession {
   Future<void>? _discardFuture;
 
   void _check() {
-    if (_closed) throw StateError('This edit session has ended.');
+    if (_closed) throw CatalogEditEndedError();
     if (!catalog._isCurrentGeneration(_generation)) throw CatalogChangedError();
+  }
+
+  void checkCurrent() {
+    if (_discardRequested) throw CatalogEditEndedError();
+    _check();
   }
 
   void update(CatalogRecord value) {
@@ -209,7 +191,7 @@ class CatalogEditSession {
 
   Future<T> _run<T>(Future<T> Function() action) {
     if (_discardRequested || _closed)
-      return Future.error(StateError('This edit session has ended.'));
+      return Future.error(CatalogEditEndedError());
     if (_frozen) return Future.error(const CatalogEditPausedException());
     final result = _tail.then((_) {
       _check();
@@ -268,6 +250,40 @@ class CatalogEditSession {
     final images = [...record.images]..removeAt(index);
     update(record.copyWith(images: normalizeBookImages(images)));
   }
+
+  Future<void> delete() => _run(() async {
+    final database = catalog.database;
+    final images = catalog.images;
+    try {
+      await database.withCatalogFiles(() async {
+        _check();
+        if (record.work.id == null) return;
+        final stored = await database.getRecord(record.work.id!);
+        _check();
+        await database.deleteRecord(record.work.id!);
+        for (final image in stored.images) {
+          if (images.isManagedImage(image.localPath) &&
+              !await database.referencesImage(image.localPath)) {
+            await images.deleteImage(image);
+          }
+        }
+      });
+    } on Object catch (error) {
+      DiagnosticDiagnostics.emit(
+        DiagnosticSeverity.error,
+        'catalog.delete.error',
+        {
+          'operation': 'delete',
+          'outcome': 'failed',
+          'errorClass': error.runtimeType.toString(),
+        },
+      );
+      rethrow;
+    }
+    _closed = true;
+    await _cleanup();
+    catalog._edits.remove(this);
+  });
 
   Future<CatalogRecord> save() async {
     try {

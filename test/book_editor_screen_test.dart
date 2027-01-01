@@ -24,11 +24,186 @@ void main() {
   sqfliteFfiInit();
   databaseFactory = databaseFactoryFfi;
 
+  for (final scenario in [
+    'switched',
+    'discarded',
+    'during confirmation',
+    'paused',
+    'current',
+  ]) {
+    testWidgets('remove book with a $scenario editor', (tester) async {
+      tester.view.physicalSize = const Size(1800, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final controller = AppController();
+      final database = controller.database;
+      final folder = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('editor_delete_'),
+      ))!;
+      final file = File('${folder.path}/cover.png');
+
+      Future<CatalogRecord> openBook(String title) async {
+        await database.open('${folder.path}/$title.db');
+        await controller.imageStorage.initialize(folder.path);
+        await file.writeAsBytes(
+          base64Decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aSaoAAAAASUVORK5CYII=',
+          ),
+        );
+        return database.saveRecord(
+          CatalogRecord(
+            work: BookWork(title: title),
+            copies: const [UserCopy(), UserCopy()],
+            images: [
+              BookImage(localPath: file.path, isCover: true),
+              BookImage(localPath: file.path, caption: 'Second'),
+            ],
+          ),
+        );
+      }
+
+      Future<void> tap(Finder target) async {
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> expectEnded() async {
+        expect(
+          find.text(
+            'This edit session has ended. Reopen the book to continue.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Bad state:'), findsNothing);
+        expect(tester.takeException(), isNull);
+        ScaffoldMessenger.of(tester.element(find.byType(BookEditorScreen)))
+            .removeCurrentSnackBar();
+        await tester.pumpAndSettle();
+      }
+
+      try {
+        final original = (await tester.runAsync(() => openBook('Original')))!;
+        await tester.pumpWidget(
+          MaterialApp(
+            // Allow the longest currency label to fit with the wide test font.
+            theme: ThemeData(
+              textTheme: const TextTheme(titleMedium: TextStyle(fontSize: 11)),
+            ),
+            home: const Scaffold(),
+            initialRoute: '/editor',
+            routes: {
+              '/editor': (_) => BookEditorScreen(
+                controller: controller,
+                record: original,
+                navigationRecords: [original, original, original],
+                navigationIndex: 1,
+              ),
+            },
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.bySemanticsLabel('Product code'),
+          'UNSAVED',
+        );
+        if (scenario == 'during confirmation') {
+          await tap(find.byTooltip('Remove book'));
+        }
+        var active = original;
+        if (scenario == 'switched' || scenario == 'during confirmation') {
+          active = (await tester.runAsync(() => openBook('Replacement')))!;
+          expect(active.work.id, original.work.id);
+        } else if (scenario == 'discarded') {
+          await controller.catalog.discardEdits();
+        } else if (scenario == 'paused') {
+          await controller.catalog.freezeEdits();
+        }
+        if (scenario == 'switched' || scenario == 'discarded') {
+          for (final action in [
+            'Save',
+            'Next book',
+            'Previous book',
+            'Refresh work details',
+          ]) {
+            await tap(find.byTooltip(action));
+            await expectEnded();
+          }
+          await tap(find.text('My copy'));
+          for (final action in ['Add another owned copy', 'Remove this copy']) {
+            await tap(find.byTooltip(action));
+            await expectEnded();
+          }
+          await tap(find.text('Images'));
+          for (final action in [
+            find.text('Set cover').last,
+            find.byTooltip('Remove local image').first,
+            find.text('Add local images'),
+          ]) {
+            await tap(action);
+            await expectEnded();
+          }
+          await tap(find.text('Work'));
+        }
+        if (scenario != 'during confirmation') {
+          await tap(find.byTooltip('Remove book'));
+        }
+        await tester.tap(find.text('Remove'));
+        await tester.pump();
+        if (scenario == 'current') {
+          for (
+            var i = 0;
+            i < 100 && find.byType(BookEditorScreen).evaluate().isNotEmpty;
+            i++
+          ) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 10)),
+            );
+            await tester.pump(const Duration(milliseconds: 100));
+          }
+          expect(find.byType(BookEditorScreen), findsNothing);
+          expect(await tester.runAsync(database.listRecords), isEmpty);
+          expect(await tester.runAsync(file.exists), isFalse);
+        } else {
+          await tester.pumpAndSettle();
+          if (scenario == 'paused') {
+            expect(
+              find.text('Catalog replacement is in progress. Try again later.'),
+              findsOneWidget,
+            );
+          } else {
+            await expectEnded();
+          }
+          expect(find.text('UNSAVED'), findsOneWidget);
+          final stored = (await tester.runAsync(
+            () => database.getRecord(active.work.id!),
+          ))!;
+          expect(stored.work.title, active.work.title);
+          expect(stored.copies, hasLength(2));
+          expect(stored.images, hasLength(2));
+          expect(await tester.runAsync(file.exists), isTrue);
+        }
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() async {
+          await database.close();
+          await folder.delete(recursive: true);
+        });
+        controller.dispose();
+      }
+    });
+  }
+
   for (final choice in ['Choose images', 'Cancel']) {
     testWidgets('image label dialog finishes closing before $choice cleanup', (
       tester,
     ) async {
       final controller = AppController();
+      final folder = (await tester.runAsync(() async {
+        final folder = await Directory.systemTemp.createTemp('editor_dialog_');
+        await controller.database.open('${folder.path}/catalog.db');
+        return folder;
+      }))!;
       final previousPicker = FilePickerPlatform.instance;
       final picker = FakeImagePicker(
         () => find.byType(AlertDialog).evaluate().isNotEmpty,
@@ -62,6 +237,10 @@ void main() {
       } finally {
         FilePickerPlatform.instance = previousPicker;
         await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() async {
+          await controller.database.close();
+          await folder.delete(recursive: true);
+        });
         controller.dispose();
         await tester.pump();
       }

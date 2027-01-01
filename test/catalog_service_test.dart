@@ -608,6 +608,35 @@ void _editSessionTests() {
     },
   );
 
+  test('delete rechecks the catalog after waiting for the file lock', () async {
+    final edit = catalog.beginEditing(original);
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    final export = database.withCatalogFiles(() async {
+      entered.complete();
+      await release.future;
+    });
+    await entered.future;
+    final deleting = edit.delete();
+    await Future<void>.delayed(Duration.zero);
+    await database.open(p.join(dir.path, 'other.db'));
+    final other = await database.saveRecord(
+      CatalogRecord(
+        work: BookWork(title: 'Other'),
+        copies: original.copies,
+        images: original.images,
+      ),
+    );
+    expect(other.work.id, original.work.id);
+    release.complete();
+    await export;
+    await expectLater(deleting, throwsA(isA<CatalogChangedError>()));
+    expect((await database.getRecord(other.work.id!)).work.title, 'Other');
+    for (final image in other.images) {
+      expect(await File(image.localPath).exists(), isTrue);
+    }
+  });
+
   test(
     'delete waits for an export and retains another work image reference',
     () async {
@@ -629,12 +658,18 @@ void _editSessionTests() {
       });
       await entered.future;
       var deleted = false;
-      final deleting = catalog.delete(original).then((_) => deleted = true);
+      final edit = catalog.beginEditing(original);
+      final deleting = edit.delete().then((_) => deleted = true);
+      var frozen = false;
+      final freezing = catalog.freezeEdits().then((_) => frozen = true);
       await Future<void>.delayed(Duration.zero);
       expect(deleted, isFalse);
+      expect(frozen, isFalse);
       release.complete();
       await reading;
       await deleting;
+      await freezing;
+      await expectLater(edit.delete(), throwsA(isA<CatalogEditEndedError>()));
       expect(await File(original.images.first.localPath).exists(), isTrue);
       expect(await File(original.images.last.localPath).exists(), isFalse);
       expect((await database.getRecord(shared.work.id!)).images, hasLength(1));

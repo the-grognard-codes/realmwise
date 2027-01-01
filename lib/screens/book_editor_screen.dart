@@ -306,7 +306,32 @@ class _BookEditorScreenState extends State<BookEditorScreen>
         .toList(),
   });
 
+  void _showEditError(Object error, String operation) {
+    final message = switch (error) {
+      CatalogEditEndedError() =>
+        'This edit session has ended. Reopen the book to continue.',
+      CatalogEditPausedException() =>
+        operation == 'save'
+            ? error.message
+            : 'Catalog replacement is in progress. Try again later.',
+      _ => 'Could not $operation: $error',
+    };
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  bool _canEdit() {
+    try {
+      _edit.checkCurrent();
+      return true;
+    } on CatalogEditEndedError catch (error) {
+      _showEditError(error, 'edit');
+      return false;
+    }
+  }
+
   Future<bool> _save({bool close = true, bool showFeedback = true}) async {
+    if (!_canEdit()) return false;
     if (!(_formKey.currentState?.validate() ?? false)) return false;
     _commitCopy();
     setState(() => _saving = true);
@@ -330,16 +355,7 @@ class _BookEditorScreenState extends State<BookEditorScreen>
       }
       return true;
     } catch (error) {
-      if (mounted)
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              error is CatalogEditPausedException
-                  ? error.message
-                  : 'Could not save: $error',
-            ),
-          ),
-        );
+      if (mounted) _showEditError(error, 'save');
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -347,6 +363,7 @@ class _BookEditorScreenState extends State<BookEditorScreen>
   }
 
   Future<void> _navigate(int delta) async {
+    if (!_canEdit()) return;
     if (_saving || _navigationRecords.isEmpty) return;
     final next = _navigationIndex + delta;
     if (next < 0 || next >= _navigationRecords.length) return;
@@ -400,6 +417,7 @@ class _BookEditorScreenState extends State<BookEditorScreen>
   }
 
   Future<void> _refreshFromRemote() async {
+    if (!_canEdit()) return;
     if (_saving) return;
     _commitCopy();
     final candidate = await Navigator.push<WorkCandidate>(
@@ -419,7 +437,7 @@ class _BookEditorScreenState extends State<BookEditorScreen>
         ),
       ),
     );
-    if (candidate == null || !mounted) return;
+    if (candidate == null || !mounted || !_canEdit()) return;
 
     final refreshed = candidate.toRecord().work;
     final existingImages = _record.images;
@@ -526,23 +544,22 @@ class _BookEditorScreenState extends State<BookEditorScreen>
         ],
       ),
     );
-    if (accepted != true) return;
+    if (accepted != true || !mounted) return;
     setState(() => _saving = true);
     try {
-      await widget.controller.catalog.delete(_savedRecord);
-      await _edit.discard();
+      await _edit.delete();
       if (mounted) Navigator.pop(context, true);
     } catch (error) {
-      if (mounted)
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not remove book: $error')),
-        );
+      if (mounted) {
+        _showEditError(error, 'remove book');
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
   }
 
   Future<void> _addCopy() async {
+    if (!_canEdit()) return;
     _commitCopy();
     setState(() {
       _record = _record.copyWith(
@@ -556,6 +573,7 @@ class _BookEditorScreenState extends State<BookEditorScreen>
   }
 
   Future<void> _removeCopy() async {
+    if (!_canEdit()) return;
     if (_record.copies.length == 1) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -589,13 +607,14 @@ class _BookEditorScreenState extends State<BookEditorScreen>
   }
 
   Future<void> _importImages() async {
+    if (!_canEdit()) return;
     final label = await _imageLabelDialog();
-    if (label == null || !mounted) return;
+    if (label == null || !mounted || !_canEdit()) return;
     final result = await FilePicker.pickFiles(
       type: FileType.image,
       dialogTitle: 'Add local book images',
     );
-    if (result.isEmpty || !mounted) return;
+    if (result.isEmpty || !mounted || !_canEdit()) return;
     _commitCopy();
     _edit.update(_record.copyWith(work: _committedWork()));
     final edit = _edit;
@@ -610,10 +629,8 @@ class _BookEditorScreenState extends State<BookEditorScreen>
               : '${label}_${path.basenameWithoutExtension(selected.name)}',
         );
       } on Object catch (error) {
-        if (mounted)
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Could not add ${selected.name}: $error')),
-          );
+        if (mounted) _showEditError(error, 'add ${selected.name}');
+        if (error is CatalogEditEndedError) return;
       }
     }
     if (mounted && identical(_edit, edit)) setState(() {});
@@ -657,10 +674,12 @@ class _BookEditorScreenState extends State<BookEditorScreen>
   }
 
   Future<void> _setCover(int index) async {
+    if (!_canEdit()) return;
     setState(() => _edit.setCover(index));
   }
 
   Future<void> _removeImage(int index) async {
+    if (!_canEdit()) return;
     setState(() => _edit.removeImage(index));
   }
 
@@ -845,6 +864,7 @@ class _BookEditorScreenState extends State<BookEditorScreen>
       ),
       onChanged: (index) {
         if (index == null) return;
+        if (!_canEdit()) return;
         _commitCopy();
         setState(() => _loadCopy(index));
       },
