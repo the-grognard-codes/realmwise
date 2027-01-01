@@ -177,6 +177,135 @@ class TargetProvider extends FailingProvider {
 }
 
 void main() {
+  group('Drive lease checks', () {
+    const session = SyncAuthSession(accountId: 'x');
+    const target = SyncRemoteTarget(id: 'bundle', name: 'Bundle');
+    const duration = Duration(minutes: 10);
+    final found = http.Response('{"files":[{"id":"lease"}]}', 200);
+    late GoogleDriveProvider provider;
+    late List<http.Response> responses;
+
+    setUp(() async {
+      responses = [];
+      final store = MemTokens();
+      await store.write('google_drive_oauth:id', '{"access_token":"a"}');
+      final tokens = GoogleDriveTokenStore(store);
+      provider = GoogleDriveProvider(
+        authenticator: GoogleDriveOAuthAuthenticator(
+          clientId: 'id',
+          redirectUri: Uri.parse('http://localhost'),
+          browser: B(),
+          callback: C(Uri.parse('http://localhost')),
+          tokenStore: tokens,
+        ),
+        tokenStore: tokens,
+        httpClient: MockClient((request) async {
+          expect(request.method, 'GET');
+          return responses.removeAt(0);
+        }),
+      );
+    });
+
+    Matcher driveError(int status) => throwsA(
+      isA<GoogleDriveException>().having((e) => e.statusCode, 'status', status),
+    );
+
+    Future<SyncLease?> read() => provider.readLease(session, target, 'catalog');
+
+    for (final status in [403, 500, 404]) {
+      test('file lookup reports $status', () async {
+        responses.add(http.Response('', status));
+        await expectLater(read(), driveError(status));
+      });
+
+      test('lease read handles $status', () async {
+        responses.addAll([found, http.Response('', status)]);
+        if (status == 404) {
+          expect(await read(), isNull);
+        } else {
+          await expectLater(read(), driveError(status));
+        }
+      });
+    }
+
+    test('an empty file list means no lease', () async {
+      responses.add(http.Response('{"files":[]}', 200));
+      expect(await read(), isNull);
+    });
+
+    test('acquire stops if the lookup before writing fails', () async {
+      responses.addAll([
+        http.Response('{"files":[]}', 200),
+        http.Response('', 500),
+      ]);
+      await expectLater(
+        provider.acquireLease(
+          session,
+          target,
+          'catalog',
+          deviceId: 'device',
+          deviceName: 'Desktop',
+          duration: duration,
+        ),
+        driveError(500),
+      );
+    });
+
+    test('renew stops if the lease read fails', () async {
+      responses.addAll([found, http.Response('', 403)]);
+      await expectLater(
+        provider.renewLease(
+          session,
+          target,
+          'catalog',
+          deviceId: 'device',
+          token: 'token',
+          duration: duration,
+        ),
+        driveError(403),
+      );
+    });
+
+    test('release stops if the lookup fails', () async {
+      responses.add(http.Response('', 500));
+      await expectLater(
+        provider.releaseLease(
+          session,
+          target,
+          'catalog',
+          deviceId: 'device',
+          token: 'token',
+        ),
+        driveError(500),
+      );
+    });
+
+    test(
+      'failed refresh preserves automatic sync and the stored lease',
+      () async {
+        const current = SyncMetadata(
+          catalogIdentity: 'catalog',
+          automaticSyncEnabled: true,
+          deviceId: 'device',
+          ownershipGeneration: '7',
+          leaseToken: 'token',
+        );
+        final storage = MemSyncMetadata()..value = current;
+        final coordinator = SyncCoordinator(metadataStorage: storage)
+          ..provider = provider
+          ..session = session
+          ..target = target
+          ..metadata = current;
+        responses.addAll([found, http.Response('', 500)]);
+
+        await expectLater(coordinator.refreshAutomaticLease(), driveError(500));
+        expect(coordinator.metadata!.automaticSyncEnabled, isTrue);
+        expect(coordinator.metadata, same(current));
+        expect(storage.value, same(current));
+      },
+    );
+  });
+
   test(
     'reacquires own expired lease with a conditional generation update',
     () async {

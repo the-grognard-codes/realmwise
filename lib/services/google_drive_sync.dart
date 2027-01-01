@@ -459,7 +459,7 @@ class GoogleDriveProvider implements NamedSyncProvider, SyncLeaseProvider {
       ),
       headers: {'Authorization': 'Bearer ${await _access(s)}'},
     );
-    if (r.statusCode != 200) return null;
+    if (r.statusCode != 200) _driveFailure(r, 'Drive lease lookup failed');
     final a = (jsonDecode(r.body)['files'] as List? ?? const []);
     return a.isEmpty ? null : a.first['id'] as String;
   }
@@ -473,7 +473,8 @@ class GoogleDriveProvider implements NamedSyncProvider, SyncLeaseProvider {
       ),
       headers: {'Authorization': 'Bearer ${await _access(s)}'},
     );
-    if (r.statusCode != 200) return null;
+    if (r.statusCode == 404) return null;
+    if (r.statusCode != 200) _driveFailure(r, 'Drive lease read failed');
     final j = jsonDecode(r.body) as Map;
     final etag = r.headers['etag'];
     if (etag == null || etag.isEmpty) return null;
