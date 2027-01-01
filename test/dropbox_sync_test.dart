@@ -65,6 +65,127 @@ String _dropboxHash(Uint8List bytes) =>
     sha256.convert(sha256.convert(bytes).bytes).toString();
 
 void main() {
+  group('Dropbox lease release', () {
+    const session = SyncAuthSession(accountId: 'x');
+    const target = SyncRemoteTarget(id: 'bundle', name: 'Bundle');
+    late DropboxProvider provider;
+    Map<String, dynamic>? remote;
+    var revision = 0;
+    final modes = <Object?>[];
+    void Function()? beforeUpload;
+
+    setUp(() async {
+      remote = null;
+      revision = 0;
+      modes.clear();
+      beforeUpload = null;
+      final store = _Store();
+      await store.write(
+        'dropbox_oauth:id',
+        '{"access_token":"a","account_id":"x"}',
+      );
+      final tokens = DropboxTokenStore(store);
+      final client = MockClient((request) async {
+        switch (request.url.path) {
+          case '/2/files/get_metadata':
+            if (remote == null) return http.Response('', 409);
+            return http.Response('{"rev":"rev-$revision"}', 200);
+          case '/2/files/download':
+            return http.Response(jsonEncode(remote!), 200);
+          case '/2/files/upload':
+            final mode = jsonDecode(
+              request.headers['dropbox-api-arg']!,
+            )['mode'];
+            modes.add(mode);
+            beforeUpload?.call();
+            if (remote == null
+                ? mode['.tag'] != 'add'
+                : mode['.tag'] != 'update' ||
+                      mode['update'] != 'rev-$revision') {
+              return http.Response('', 409);
+            }
+            remote = jsonDecode(request.body) as Map<String, dynamic>;
+            revision++;
+            return http.Response('{"rev":"rev-$revision"}', 200);
+          default:
+            fail('Unexpected Dropbox endpoint ${request.url.path}');
+        }
+      });
+      provider = DropboxProvider(
+        authenticator: DropboxOAuthAuthenticator(
+          clientId: 'id',
+          redirectUri: Uri.parse('http://localhost'),
+          browser: _Browser(),
+          callback: _Callback(Uri.parse('http://localhost')),
+          tokenStore: tokens,
+        ),
+        tokenStore: tokens,
+        httpClient: client,
+      );
+    });
+
+    Future<SyncLease> acquire(String device) => provider.acquireLease(
+      session,
+      target,
+      'catalog',
+      deviceId: device,
+      deviceName: device,
+      duration: const Duration(minutes: 10),
+    );
+
+    Future<void> release(String device, String token) => provider.releaseLease(
+      session,
+      target,
+      'catalog',
+      deviceId: device,
+      token: token,
+    );
+
+    test('another device can acquire immediately without takeover', () async {
+      final a = await acquire('A');
+      final original = remote!;
+      await release('A', a.token);
+      final expired = remote!;
+      final b = await acquire('B');
+      expect(int.parse(b.generation), greaterThan(int.parse(a.generation)));
+      expect(modes[1], {'.tag': 'update', 'update': 'rev-1'});
+      expect(expired, {...original, 'expiresAt': '1970-01-01T00:00:00.000Z'});
+    });
+
+    test(
+      'missing lease, wrong device or stale token cause no upload',
+      () async {
+        await release('A', 'missing');
+        expect(modes, isEmpty);
+        final a = await acquire('A');
+        await release('B', a.token);
+        await release('A', 'stale');
+        expect(modes, hasLength(1));
+      },
+    );
+
+    test('a competing update survives a release conflict', () async {
+      final a = await acquire('A');
+      final newer = {
+        ...remote!,
+        'ownerDeviceId': 'B',
+        'token': 'new',
+        'generation': '2',
+      };
+      beforeUpload = () {
+        remote = newer;
+        revision++;
+      };
+      await expectLater(
+        release('A', a.token),
+        throwsA(isA<SyncLeaseLostException>()),
+      );
+      expect(modes.last, {'.tag': 'update', 'update': 'rev-1'});
+      expect(remote, newer);
+      expect(revision, 2);
+    });
+  });
+
   test(
     'reacquires own expired lease with a conditional generation update',
     () async {
