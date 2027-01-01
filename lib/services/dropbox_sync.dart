@@ -347,9 +347,29 @@ class DropboxProvider implements NamedSyncProvider, SyncLeaseProvider {
     required String deviceId,
     required String token,
   }) async {
-    // Dropbox delete_v2 has no revision precondition. Leave the lease to
-    // expire rather than racing a newer owner's sidecar with an unconditional delete.
-    await _cloudLease(s, c);
+    final lease = await _cloudLease(s, c);
+    if (lease == null ||
+        lease.ownerDeviceId != deviceId ||
+        lease.token != token) {
+      return;
+    }
+
+    // delete_v2 cannot check the revision. Expire this revision at the Unix
+    // epoch so even a device with a slow clock can acquire immediately.
+    await _writeLease(
+      s,
+      SyncLease(
+        catalogIdentity: c,
+        ownerDeviceId: lease.ownerDeviceId,
+        ownerDeviceName: lease.ownerDeviceName,
+        generation: lease.generation,
+        token: lease.token,
+        issuedAt: lease.issuedAt,
+        expiresAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+        lastRenewedAt: lease.lastRenewedAt,
+      ),
+      lease.remoteRevision!.value,
+    );
   }
 
   Future<void> clearCredentials() => tokenStore.delete(authenticator._key);
