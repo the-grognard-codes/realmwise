@@ -213,7 +213,7 @@ Future<void> main(List<String> args) async {
         work: const BookWork(title: 'Test'),
         remoteUrl: 'See also under Forgotten Realms',
       ),
-      throwsArgumentError,
+      throwsFormatException,
     );
     expect(requested, isFalse);
   });

@@ -332,20 +332,23 @@ class _BookEditorScreenState extends State<BookEditorScreen>
       }
       return true;
     } catch (error) {
-      if (mounted)
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(switch (error) {
-              CatalogEditPausedException() => error.message,
-              CatalogChangedError() => error.message,
-              _ => 'Could not save: $error',
-            }),
-          ),
-        );
+      if (mounted) _showSaveError(error);
     } finally {
       if (mounted) setState(() => _saving = false);
     }
     return false;
+  }
+
+  void _showSaveError(Object error) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(switch (error) {
+          CatalogEditPausedException() => error.message,
+          CatalogChangedError() => error.message,
+          _ => 'Could not save: $error',
+        }),
+      ),
+    );
   }
 
   Future<void> _navigate(int delta) async {
@@ -360,6 +363,12 @@ class _BookEditorScreenState extends State<BookEditorScreen>
       return;
     }
     if (!mounted) return;
+    try {
+      _edit.checkCurrent();
+    } on StateError catch (error) {
+      _showSaveError(error);
+      return;
+    }
     _navigationIndex = next;
     _loadRecord(_navigationRecords[next]);
   }

@@ -202,6 +202,12 @@ class CatalogEditSession {
   bool _frozen = false;
   Future<void>? _discardFuture;
 
+  /// Navigation must validate even an untouched draft before leaving it.
+  void checkCurrent() {
+    if (_discardRequested) throw StateError('This edit session has ended.');
+    _check();
+  }
+
   void _check() {
     if (_closed) throw StateError('This edit session has ended.');
     if (!catalog._isCurrentGeneration(_generation)) throw CatalogChangedError();

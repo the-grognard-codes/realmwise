@@ -335,11 +335,7 @@ class ImageStorageService {
     final uri = Uri.tryParse(remoteUrl.trim());
     try {
       if (uri == null || uri.host.isEmpty || uri.scheme != 'https') {
-        throw ArgumentError.value(
-          remoteUrl,
-          'remoteUrl',
-          'A valid HTTPS image URL is required.',
-        );
+        throw const FormatException('A valid HTTPS image URL is required.');
       }
       final response = await _download(uri)
           .timeout(const Duration(seconds: 12));

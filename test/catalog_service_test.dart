@@ -238,6 +238,70 @@ void _rehydrationFailureTests() {
     await folder.delete(recursive: true);
   });
 
+  Future<void> replaceFromBundle({Future<bool> Function()? rehydrate}) async {
+    final active = p.join(folder.path, 'catalog.db');
+    final bundle = p.join(folder.path, 'incoming.realmwise');
+    await CatalogBundleService().exportBundle(
+      database: database,
+      outputPath: bundle,
+    );
+    for (final record in await database.listRecords()) {
+      await database.deleteRecord(record.work.id!);
+    }
+    await database.saveRecord(
+      const CatalogRecord(work: BookWork(title: 'Original catalog')),
+    );
+    var recoveryReopens = 0, rollbackDeletions = 0;
+    final recovery = CatalogRecovery(
+      database: database,
+      freezeEdits: catalog.freezeEdits,
+      releaseEdits: () async => catalog.unfreezeEdits(),
+      beforeClose: catalog.discardEdits,
+      reopen: (path) async {
+        recoveryReopens++;
+        await database.open(path);
+      },
+      rehydrate: rehydrate ?? catalog.rehydrateMissingImages,
+      deleteFile: (file) async {
+        if (file.path == active) rollbackDeletions++;
+        await file.delete();
+      },
+    );
+    try {
+      final result = await recovery.replaceCatalog(bundle, bundle: true);
+
+      expect(result.needsAcknowledgement, isFalse);
+      expect(recoveryReopens, 1);
+      expect(rollbackDeletions, 0);
+    } finally {
+      await recovery.stop();
+    }
+  }
+
+  test('invalid stored cover URL leaves the replacement installed', () async {
+    const invalid = 'http://example.com/cover.png';
+    final first = (await database.listRecords()).first;
+    await database.saveRecord(
+      first.copyWith(images: [first.cover!.copyWith(remoteUrl: invalid)]),
+    );
+
+    await replaceFromBundle();
+
+    final records = await database.listRecords();
+    expect(records.map((record) => record.work.title), [
+      'A first',
+      'B next',
+      'C last',
+    ]);
+    expect(records.first.cover!.remoteUrl, invalid);
+    expect(records.first.cover!.localPath, isEmpty);
+    expect(requests, 2);
+    expect(
+      records.skip(1).every((record) => record.cover!.localPath.isNotEmpty),
+      isTrue,
+    );
+  });
+
   for (final reopen in [false, true]) {
     for (final failedSave in [false, true]) {
       test(
@@ -278,18 +342,7 @@ void _rehydrationFailureTests() {
       test(
         'replacement remains installed when catalog ${reopen ? 'changes' : 'closes'} during $phase',
         () async {
-          final active = p.join(folder.path, 'catalog.db');
-          final bundle = p.join(folder.path, 'incoming.realmwise');
-          await CatalogBundleService().exportBundle(
-            database: database,
-            outputPath: bundle,
-          );
-          for (final record in await database.listRecords()) {
-            await database.deleteRecord(record.work.id!);
-          }
-          await database.saveRecord(
-            const CatalogRecord(work: BookWork(title: 'Original catalog')),
-          );
+          final active = database.databasePath;
           Future<void> interrupt() async {
             await database.close();
             if (reopen) await database.open(active);
@@ -308,47 +361,21 @@ void _rehydrationFailureTests() {
             case 'saved':
               images.afterDiscardStaging = interrupt;
           }
-          var recoveryReopens = 0, rollbackDeletions = 0;
-          final recovery = CatalogRecovery(
-            database: database,
-            freezeEdits: catalog.freezeEdits,
-            releaseEdits: () async => catalog.unfreezeEdits(),
-            beforeClose: catalog.discardEdits,
-            reopen: (path) async {
-              recoveryReopens++;
-              await database.open(path);
-            },
-            rehydrate: catalog.rehydrateMissingImages,
-            deleteFile: (file) async {
-              if (file.path == active) rollbackDeletions++;
-              await file.delete();
-            },
+          await replaceFromBundle();
+          expect(requests, 1);
+          expect(database.isOpen, reopen);
+          if (!reopen) await database.open(active);
+          final records = await database.listRecords();
+          expect(records.map((record) => record.work.title), [
+            'A first',
+            'B next',
+            'C last',
+          ]);
+          expect(records.first.cover!.localPath.isNotEmpty, phase == 'saved');
+          expect(
+            records.skip(1).every((record) => record.cover!.localPath.isEmpty),
+            isTrue,
           );
-          try {
-            final result = await recovery.replaceCatalog(bundle, bundle: true);
-
-            expect(result.needsAcknowledgement, isFalse);
-            expect(recoveryReopens, 1);
-            expect(rollbackDeletions, 0);
-            expect(requests, 1);
-            expect(database.isOpen, reopen);
-            if (!reopen) await database.open(active);
-            final records = await database.listRecords();
-            expect(records.map((record) => record.work.title), [
-              'A first',
-              'B next',
-              'C last',
-            ]);
-            expect(records.first.cover!.localPath.isNotEmpty, phase == 'saved');
-            expect(
-              records
-                  .skip(1)
-                  .every((record) => record.cover!.localPath.isEmpty),
-              isTrue,
-            );
-          } finally {
-            await recovery.stop();
-          }
         },
       );
     }
@@ -430,57 +457,29 @@ void _rehydrationFailureTests() {
   for (final phase in ['before downloads', 'during download', 'during save']) {
     test('replacement stays installed when edits pause $phase', () async {
       final active = database.databasePath;
-      final bundle = p.join(folder.path, 'incoming.realmwise');
-      await CatalogBundleService().exportBundle(
-        database: database,
-        outputPath: bundle,
-      );
-      for (final record in await database.listRecords()) {
-        await database.deleteRecord(record.work.id!);
-      }
-      await database.saveRecord(
-        const CatalogRecord(work: BookWork(title: 'Original')),
-      );
       if (phase == 'during download') duringDownload = catalog.freezeEdits;
       if (phase == 'during save') {
         images.beforePublish = () async =>
             throw const CatalogEditPausedException();
       }
-      var rollbackDeletions = 0;
-      final recovery = CatalogRecovery(
-        database: database,
-        freezeEdits: catalog.freezeEdits,
-        releaseEdits: () async => catalog.unfreezeEdits(),
-        beforeClose: catalog.discardEdits,
-        reopen: database.open,
+      await replaceFromBundle(
         rehydrate: () async {
           if (phase == 'before downloads') await catalog.freezeEdits();
           return catalog.rehydrateMissingImages();
         },
-        deleteFile: (file) async {
-          if (file.path == active) rollbackDeletions++;
-          await file.delete();
-        },
       );
-      try {
-        final result = await recovery.replaceCatalog(bundle, bundle: true);
-        expect(result.needsAcknowledgement, isFalse);
-        expect(rollbackDeletions, 0);
-        expect(database.databasePath, active);
-        expect(
-          (await database.listRecords()).map((record) => record.work.title),
-          ['A first', 'B next', 'C last'],
-        );
-        expect(requests, phase == 'before downloads' ? 0 : 1);
-        expect(
-          (await database.listRecords()).every(
-            (record) => record.cover!.localPath.isEmpty,
-          ),
-          isTrue,
-        );
-      } finally {
-        await recovery.stop();
-      }
+      expect(database.databasePath, active);
+      expect(
+        (await database.listRecords()).map((record) => record.work.title),
+        ['A first', 'B next', 'C last'],
+      );
+      expect(requests, phase == 'before downloads' ? 0 : 1);
+      expect(
+        (await database.listRecords()).every(
+          (record) => record.cover!.localPath.isEmpty,
+        ),
+        isTrue,
+      );
     });
   }
 
@@ -508,58 +507,28 @@ void _rehydrationFailureTests() {
       } finally {
         await other.close();
       }
-      final bundle = p.join(folder.path, 'incoming.realmwise');
-      await CatalogBundleService().exportBundle(
-        database: database,
-        outputPath: bundle,
-      );
-      for (final record in await database.listRecords()) {
-        await database.deleteRecord(record.work.id!);
-      }
-      await database.saveRecord(
-        const CatalogRecord(work: BookWork(title: 'Original')),
-      );
       duringDownload = () => database.open(otherPath);
-      var rollbackDeletions = 0;
-      final recovery = CatalogRecovery(
-        database: database,
-        freezeEdits: catalog.freezeEdits,
-        releaseEdits: () async => catalog.unfreezeEdits(),
-        beforeClose: catalog.discardEdits,
-        reopen: database.open,
-        rehydrate: catalog.rehydrateMissingImages,
-        deleteFile: (file) async {
-          if (file.path == active) rollbackDeletions++;
-          await file.delete();
-        },
-      );
+      await replaceFromBundle();
+      expect(requests, 1);
+      expect(database.databasePath, otherPath);
+      final untouched = (await database.listRecords()).single;
+      expect(untouched.work.title, 'Other catalog');
+      expect(untouched.cover!.localPath, isEmpty);
+      final installed = DatabaseService();
       try {
-        final result = await recovery.replaceCatalog(bundle, bundle: true);
-        expect(result.needsAcknowledgement, isFalse);
-        expect(rollbackDeletions, 0);
-        expect(requests, 1);
-        expect(database.databasePath, otherPath);
-        final untouched = (await database.listRecords()).single;
-        expect(untouched.work.title, 'Other catalog');
-        expect(untouched.cover!.localPath, isEmpty);
-        final installed = DatabaseService();
-        try {
-          await installed.open(active);
-          final records = await installed.listRecords();
-          expect(records.map((record) => record.work.title), [
-            'A first',
-            'B next',
-            'C last',
-          ]);
-          expect(
-            records.every((record) => record.cover!.localPath.isEmpty),
-            isTrue,
-          );
-        } finally {
-          await installed.close();
-        }
+        await installed.open(active);
+        final records = await installed.listRecords();
+        expect(records.map((record) => record.work.title), [
+          'A first',
+          'B next',
+          'C last',
+        ]);
+        expect(
+          records.every((record) => record.cover!.localPath.isEmpty),
+          isTrue,
+        );
       } finally {
-        await recovery.stop();
+        await installed.close();
       }
     },
   );
