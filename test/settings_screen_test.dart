@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:convert';
 
 import 'package:archive/archive.dart';
+import 'package:file_picker/file_picker.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,12 +12,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:realmwise/screens/settings_screen.dart';
 import 'package:realmwise/services/app_controller.dart';
+import 'package:realmwise/services/catalog_bundle_service.dart';
 import 'package:realmwise/services/catalog_recovery.dart';
 import 'package:realmwise/services/export_destination.dart';
 import 'package:realmwise/services/sync_contract.dart';
 import 'package:realmwise/sync/sync_session.dart';
 import 'package:realmwise/services/sync_metadata.dart';
 import 'package:realmwise/theme/app_theme.dart';
+
+import 'fake_image_picker.dart';
 
 class _FakePathProvider extends PathProviderPlatform {
   _FakePathProvider(this.path);
@@ -40,7 +44,81 @@ class _MemoryTokenStorage implements TokenStorage {
   Future<void> delete(String key) async => values.remove(key);
 }
 
+class _FailingSettingsController extends AppController {
+  _FailingSettingsController(this.errorToThrow)
+    : super(tokenStorage: _MemoryTokenStorage());
+
+  final Object errorToThrow;
+
+  @override
+  bool get providerSelectionLocked => false;
+
+  @override
+  Future<void> setRpgGeekKey(String key) async => throw errorToThrow;
+
+  @override
+  Future<BundleManifest> previewDeviceBundle(String bundlePath) async =>
+      throw errorToThrow;
+}
+
 void main() {
+  for (final (error, expected) in [
+    (
+      StateError('Open a catalog first.'),
+      'Could not complete action: Open a catalog first.',
+    ),
+    (
+      ArgumentError('Enter a device name.'),
+      'Could not complete action: Enter a device name.',
+    ),
+    (
+      Exception('Save failed.'),
+      'Could not complete action: Exception: Save failed.',
+    ),
+    (
+      const FormatException('Bundle is missing catalog.db.'),
+      'Bundle is not valid: Bundle is missing catalog.db.',
+    ),
+  ]) {
+    testWidgets('Settings displays "$expected"', (tester) async {
+      tester.view.physicalSize = const Size(1000, 4000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final controller = _FailingSettingsController(error);
+      addTearDown(controller.dispose);
+      final previousProvider = PathProviderPlatform.instance;
+      addTearDown(() => PathProviderPlatform.instance = previousProvider);
+      final folder = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('settings_error_'),
+      ))!;
+      addTearDown(() => folder.delete(recursive: true));
+      PathProviderPlatform.instance = _FakePathProvider(folder.path);
+      await tester.runAsync(() => controller.imageStorage.initialize(null));
+      final restore = error is FormatException;
+      if (restore) {
+        final previous = FilePickerPlatform.instance;
+        addTearDown(() => FilePickerPlatform.instance = previous);
+        FilePickerPlatform.instance = FakeImagePicker(() => false)
+          ..selectedPath = '${folder.path}/missing-catalog.realmwise';
+      }
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: SettingsScreen(controller: controller)),
+        ),
+      );
+      await _selectTab(tester, restore ? 'Database' : 'Sources');
+      await tester.pumpAndSettle();
+      final button = find.text(
+        restore ? 'Restore device bundle' : 'Save API key',
+      );
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.text(expected), findsOneWidget);
+    });
+  }
+
   for (final export in [
     (
       tab: 'Database',

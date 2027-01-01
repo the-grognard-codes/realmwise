@@ -97,6 +97,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  String _errorMessage(Object error) {
+    final message = switch (error) {
+      FormatException() => error.message,
+      StateError() => error.message,
+      ArgumentError() => error.message,
+      _ => null,
+    };
+    return message is String && message.isNotEmpty ? message : error.toString();
+  }
+
   Future<void> _run<T>(
     Future<T> Function() action, {
     String? success,
@@ -123,7 +133,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             content: Text(
               cloudSync
                   ? SyncFailed.fromError(error).message
-                  : 'Could not complete action: $error',
+                  : 'Could not complete action: ${_errorMessage(error)}',
             ),
           ),
         );
@@ -509,9 +519,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       manifest = await widget.controller.previewDeviceBundle(source);
     } catch (error) {
       if (mounted)
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Bundle is not valid: $error')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Bundle is not valid: ${_errorMessage(error)}'),
+          ),
+        );
       return;
     }
     if (!mounted) return;
